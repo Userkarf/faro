@@ -118,6 +118,22 @@ def test_same_product_three_stores_one_product(monkeypatch):
         assert c.execute("SELECT COUNT(*) FROM offers").fetchone()[0] == 3
 
 
+def test_two_stores_in_one_message(monkeypatch):
+    """Uma mensagem só, duas lojas: um produto e duas ofertas, nenhuma perdida."""
+    msgs = {"duas R$": [
+        Item(name="Monitor LG 27", brand="LG", model="27GR75Q-B", price=1149,
+             url="https://www.amazon.com.br/dp/B0C3W8Z7QK"),
+        Item(name="Monitor LG 27", brand="LG", model="27GR75Q-B", price=1199,
+             url="https://www.kabum.com.br/produto/461254"),
+    ]}
+    monkeypatch.setattr(pipeline, "extract", make_llm(msgs))
+    run(pipeline.process_message("g", 1, "2026-11-01T10:00:00+00:00", "duas R$", alert=False))
+    with db.session() as c:
+        assert c.execute("SELECT COUNT(*) FROM products").fetchone()[0] == 1
+        stores = [r[0] for r in c.execute("SELECT store FROM offers ORDER BY price").fetchall()]
+    assert stores == ["amazon", "kabum"]
+
+
 def test_reprocess_is_idempotent(monkeypatch):
     msgs = {"x R$ 1": [Item(name="SSD", price=300)]}
     monkeypatch.setattr(pipeline, "extract", make_llm(msgs))

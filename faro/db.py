@@ -60,11 +60,15 @@ CREATE TABLE IF NOT EXISTS offers (
     coupon      TEXT,
     url         TEXT,
     kind        TEXT NOT NULL DEFAULT 'normal',
-    posted_at   TEXT NOT NULL,
-    UNIQUE (chat_id, message_id, product_id)
+    posted_at   TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS offers_product ON offers(product_id, posted_at);
 CREATE INDEX IF NOT EXISTS offers_posted ON offers(posted_at);
+-- Uma mensagem costuma anunciar o mesmo produto em várias lojas, ou na mesma
+-- loja com e sem cupom: o que não pode repetir é loja e preço iguais. COALESCE
+-- porque, para o SQLite, dois NULL são valores diferentes.
+CREATE UNIQUE INDEX IF NOT EXISTS offers_once
+    ON offers(chat_id, message_id, product_id, COALESCE(store, ''), price);
 
 CREATE TABLE IF NOT EXISTS wishes (
     id          INTEGER PRIMARY KEY,
