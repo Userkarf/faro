@@ -1,0 +1,8 @@
+.env
+data/
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+# Contexto do projeto para o Claude Code: fica só na minha máquina.
+CLAUDE.md

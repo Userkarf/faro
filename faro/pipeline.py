@@ -1,0 +1,141 @@
+"""O caminho de uma mensagem: salvar, extrair, ligar ao produto, julgar, alertar."""
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import sqlite3
+import unicodedata
+
+import httpx
+
+from . import db
+from .analyze import analyze
+from .config import settings
+from .extract import Item, extract
+from .links import expand, find_urls, store_key, store_of
+from .notify import compose, send
+from .pricing import judge_offer
+
+
+def slug(s: str) -> str:
+    s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", "-", s).strip("-")
+
+
+def product_key(item: Item) -> str:
+    if item.model:
+        model = re.sub(r"[^a-z0-9]", "", item.model.lower())
+        return f"m:{slug(item.brand or '')}:{model}"
+    return f"n:{slug(item.name)[:80]}"
+
+
+def resolve_product(conn: sqlite3.Connection, item: Item, skey: str | None) -> int:
+    if skey:
+        hit = conn.execute("SELECT product_id FROM product_links WHERE store_key = ?", (skey,)).fetchone()
+        if hit:
+            return hit["product_id"]
+    key = product_key(item)
+    hit = conn.execute("SELECT id, specs FROM products WHERE key = ?", (key,)).fetchone()
+    if hit:
+        pid = hit["id"]
+        # Junta especificações novas que outra mensagem trouxe.
+        old = json.loads(hit["specs"] or "[]")
+        merged = old + [s for s in item.specs if s not in old]
+        if merged != old:
+            conn.execute("UPDATE products SET specs = ? WHERE id = ?", (json.dumps(merged[:12], ensure_ascii=False), pid))
+    else:
+        pid = conn.execute(
+            "INSERT INTO products (key, name, brand, model, category, specs) VALUES (?,?,?,?,?,?)",
+            (key, item.name, item.brand, item.model, item.category,
+             json.dumps(item.specs, ensure_ascii=False)),
+        ).lastrowid
+    if skey:
+        conn.execute("INSERT OR IGNORE INTO product_links (store_key, product_id) VALUES (?,?)", (skey, pid))
+    return pid
+
+
+def should_alert(offer: dict, level: str, wishes: list[dict]) -> bool:
+    if offer["kind"] == "bug" and settings.alert_on_bugs:
+        return True
+    for w in wishes:
+        if w.get("max_price"):
+            if offer["price"] <= w["max_price"]:
+                return True
+        elif level in {"menor", "bom", "novo"}:
+            return True
+    return False
+
+
+async def process_message(chat_id: str, message_id: int, posted_at: str, text: str,
+                          alert: bool = True, http: httpx.AsyncClient | None = None) -> list[int]:
+    """Devolve os ids das ofertas criadas."""
+    with db.session() as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO messages (chat_id, message_id, posted_at, text) VALUES (?,?,?,?)",
+            (chat_id, message_id, posted_at, text))
+        done = conn.execute("SELECT processed FROM messages WHERE chat_id=? AND message_id=?",
+                            (chat_id, message_id)).fetchone()["processed"]
+        if done:
+            return []
+        wishes = db.rows(conn.execute("SELECT id, query, max_price FROM wishes WHERE active = 1").fetchall())
+
+    items = await extract(text, wishes)
+    urls = find_urls(text)
+    created: list[tuple[int, int, Item]] = []
+
+    with db.session() as conn:
+        for i, item in enumerate(items):
+            url = item.url or (urls[i] if i < len(urls) else (urls[0] if urls else None))
+            if url:
+                url = await expand(url, http)
+            store = store_of(url) if url else None
+            store = store or (slug(item.store) if item.store else None)
+            pid = resolve_product(conn, item, store_key(url) if url else None)
+            cur = conn.execute(
+                """INSERT OR IGNORE INTO offers
+                   (product_id, chat_id, message_id, store, price, list_price, coupon, url, kind, posted_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                (pid, chat_id, message_id, store, item.price, item.list_price, item.coupon,
+                 url, item.kind, posted_at))
+            if cur.rowcount:
+                oid = cur.lastrowid
+                valid = {w["id"] for w in wishes}
+                for wid in item.matched_wishes:
+                    if wid in valid:
+                        conn.execute("INSERT OR IGNORE INTO offer_wishes VALUES (?,?)", (oid, wid))
+                created.append((oid, pid, item))
+        conn.execute("UPDATE messages SET processed = 1 WHERE chat_id=? AND message_id=?", (chat_id, message_id))
+
+    if alert:
+        for oid, pid, item in created:
+            await maybe_alert(oid, pid, item, wishes)
+    return [oid for oid, _, _ in created]
+
+
+async def maybe_alert(offer_id: int, product_id: int, item: Item, wishes: list[dict]) -> None:
+    with db.session() as conn:
+        offer = db.row(conn.execute("SELECT * FROM offers WHERE id = ?", (offer_id,)).fetchone())
+        product = db.row(conn.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone())
+        verdict = judge_offer(conn, offer_id)
+        matched = [w for w in wishes if w["id"] in item.matched_wishes]
+        if not should_alert(offer, verdict.level, matched):
+            return
+        if conn.execute("SELECT 1 FROM alerts WHERE offer_id = ?", (offer_id,)).fetchone():
+            return
+        conn.execute("INSERT INTO alerts (offer_id) VALUES (?)", (offer_id,))
+    text, kb = compose(product, offer, verdict, matched)
+    await send(text, kb)  # o alerta sai primeiro; a análise vem depois, sem atrasar
+    if settings.auto_analyze and settings.llm_enabled and not product.get("insight"):
+        asyncio.create_task(run_analysis(product_id))
+
+
+async def run_analysis(product_id: int) -> dict:
+    with db.session() as conn:
+        product = db.row(conn.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone())
+        offers = db.rows(conn.execute("SELECT * FROM offers WHERE product_id = ?", (product_id,)).fetchall())
+    result = await analyze(product, offers)
+    with db.session() as conn:
+        conn.execute("UPDATE products SET insight = ?, insight_at = datetime('now') WHERE id = ?",
+                     (json.dumps(result, ensure_ascii=False), product_id))
+    return result

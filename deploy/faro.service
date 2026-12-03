@@ -1,0 +1,19 @@
+# systemd: deixa o Faro rodando 24/7 no homelab e reinicia se cair.
+# Ajuste User e os caminhos, depois:
+#   sudo cp deploy/faro.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now faro
+#   journalctl -u faro -f      # ver os logs
+[Unit]
+Description=Faro, monitor de promoções
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=faro
+WorkingDirectory=/opt/faro
+ExecStart=/opt/faro/.venv/bin/python -m faro run
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

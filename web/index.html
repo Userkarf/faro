@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Faro</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header class="top">
+    <div class="top-inner">
+      <a class="wordmark" href="#/">Faro</a>
+      <nav class="tabs" aria-label="Seções">
+        <a href="#/" data-tab="feed">Ofertas</a>
+        <a href="#/desejos" data-tab="wishes">Desejos</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="view" class="page" tabindex="-1"></main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <template id="tpl-feed">
+    <h1 class="sr-only">Ofertas</h1>
+    <div class="toolbar">
+      <div class="segmented" role="tablist" aria-label="Filtrar ofertas">
+        <button role="tab" data-filter="all">Todas</button>
+        <button role="tab" data-filter="wished">Desejos</button>
+        <button role="tab" data-filter="lows">Menor preço</button>
+      </div>
+      <input class="search" type="search" placeholder="Buscar produto" aria-label="Buscar produto" autocomplete="off">
+    </div>
+    <ul class="feed" aria-live="polite"></ul>
+    <p class="empty" hidden></p>
+    <button class="btn btn-quiet more" hidden>Mostrar ofertas anteriores</button>
+  </template>
+
+  <template id="tpl-row">
+    <li class="row">
+      <a class="row-link">
+        <span class="row-main">
+          <span class="row-name"></span>
+          <span class="row-meta"><span class="kind"></span><span class="store"></span><time></time></span>
+        </span>
+        <span class="row-side">
+          <span class="price num"></span>
+          <span class="verdict"></span>
+        </span>
+      </a>
+    </li>
+  </template>
+
+  <script src="/static/app.js" type="module"></script>
+</body>
+</html>

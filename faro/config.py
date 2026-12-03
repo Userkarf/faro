@@ -1,0 +1,61 @@
+"""Configuração lida do .env. Tudo que muda entre você e seu amigo fica aqui."""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+ROOT = Path(__file__).resolve().parent.parent
+load_dotenv(ROOT / ".env")
+
+
+def _list(name: str) -> list[str]:
+    raw = os.getenv(name, "")
+    return [x.strip() for x in raw.split(",") if x.strip()]
+
+
+def _bool(name: str, default: bool = False) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "sim", "yes", "on"}
+
+
+@dataclass(frozen=True)
+class Settings:
+    # Telegram (conta pessoal, via Telethon) para LER os grupos
+    api_id: int = int(os.getenv("TELEGRAM_API_ID", "0") or 0)
+    api_hash: str = os.getenv("TELEGRAM_API_HASH", "")
+    session: str = os.getenv("TELEGRAM_SESSION", str(ROOT / "data" / "faro"))
+    channels: list[str] = field(default_factory=lambda: _list("TELEGRAM_CHANNELS"))
+
+    # Bot do Telegram para ENVIAR os alertas
+    bot_token: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
+    alert_chat_id: str = os.getenv("TELEGRAM_ALERT_CHAT_ID", "")
+
+    # Claude API
+    anthropic_key: str = os.getenv("ANTHROPIC_API_KEY", "")
+    extract_model: str = os.getenv("FARO_EXTRACT_MODEL", "claude-haiku-5-5")
+    analyze_model: str = os.getenv("FARO_ANALYZE_MODEL", "claude-sonnet-5-5")
+
+    # App
+    db_path: str = os.getenv("FARO_DB", str(ROOT / "data" / "faro.db"))
+    host: str = os.getenv("FARO_HOST", "127.0.0.1")
+    port: int = int(os.getenv("FARO_PORT", "8000"))
+    public_url: str = os.getenv("FARO_PUBLIC_URL", "").rstrip("/")
+    alert_on_bugs: bool = _bool("FARO_ALERT_ON_BUGS", True)
+    auto_analyze: bool = _bool("FARO_AUTO_ANALYZE", True)
+    min_history: int = int(os.getenv("FARO_MIN_HISTORY", "3"))
+
+    @property
+    def llm_enabled(self) -> bool:
+        return bool(self.anthropic_key)
+
+    @property
+    def bot_enabled(self) -> bool:
+        return bool(self.bot_token and self.alert_chat_id)
+
+
+settings = Settings()

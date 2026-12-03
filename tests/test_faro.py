@@ -1,0 +1,165 @@
+import asyncio
+import json
+
+import pytest
+
+from faro import db, pipeline
+from faro.extract import Item, _from_llm, extract_regex, looks_like_offer, parse_brl
+from faro.links import store_key, store_of
+from faro.pricing import brl, judge
+
+
+@pytest.fixture(autouse=True)
+def tmp_db(tmp_path, monkeypatch):
+    db.DB_PATH = str(tmp_path / "t.db")
+    db.init()
+    sent = []
+
+    async def fake_send(text, kb):
+        sent.append((text, kb))
+        return True
+
+    monkeypatch.setattr(pipeline, "send", fake_send)
+    monkeypatch.setattr(pipeline.settings.__class__, "llm_enabled", property(lambda s: False))
+    return sent
+
+
+# ---------- preço ----------
+
+def test_brl():
+    assert brl(1149) == "R$ 1.149,00"
+    assert parse_brl("1.299,90") == 1299.9
+
+
+def test_judge_levels():
+    past = [(p, f"2026-01-{i+1:02d}") for i, p in enumerate([1400, 1450, 1500, 1350, 1600])]
+    assert judge(1200, past).level == "menor"
+    assert judge(1350, past).level == "menor"           # igual ao mínimo
+    assert judge(1380, past).level in {"bom", "normal"}
+    assert judge(1700, past).level == "alto"
+    assert judge(1000, past[:2]).level == "novo"        # pouco histórico
+
+
+# ---------- links ----------
+
+@pytest.mark.parametrize("url,key", [
+    ("https://www.amazon.com.br/Monitor-LG/dp/B0C3W8Z7QK?tag=x", "amazon:B0C3W8Z7QK"),
+    ("https://produto.mercadolivre.com.br/MLB-3456789012-monitor", "mercadolivre:MLB3456789012"),
+    ("https://www.kabum.com.br/produto/461254/monitor-gamer", "kabum:461254"),
+    ("https://pt.aliexpress.com/item/1005004851.html", "aliexpress:1005004851"),
+])
+def test_store_key(url, key):
+    assert store_key(url) == key
+
+
+def test_store_of():
+    assert store_of("https://amzn.to/3abc") == "amazon"
+    assert store_of("https://example.com") is None
+
+
+# ---------- extração ----------
+
+MSG = """🔥 Monitor Gamer LG UltraGear 27" QHD IPS 165Hz
+De R$ 1.899,00
+Por R$ 1.149,00 à vista
+Cupom: MONITOR10
+https://www.amazon.com.br/dp/B0C3W8Z7QK"""
+
+
+def test_regex_extract():
+    [it] = extract_regex(MSG, [{"id": 1, "query": "monitor 27"}])
+    assert it.price == 1149.0 and it.list_price == 1899.0
+    assert it.coupon == "MONITOR10"
+    assert it.matched_wishes == [1]
+    assert "Monitor" in it.name
+
+
+def test_filter_non_offers():
+    assert not looks_like_offer("Bom dia, pessoal! Enquete abaixo")
+    assert looks_like_offer(MSG)
+
+
+def test_llm_payload_parsing():
+    data = {"items": [
+        {"name": "Mic", "brand": "Fifine", "model": "AM8", "category": "microfone", "specs": [],
+         "price": 229.9, "list_price": None, "coupon": None, "store": "Amazon", "url": None,
+         "kind": "BUG", "matched_wishes": [2]},
+        {"name": "lixo", "price": 0, "brand": None, "model": None, "category": None, "specs": [],
+         "list_price": None, "coupon": None, "store": None, "url": None, "kind": "normal", "matched_wishes": []},
+    ]}
+    items = _from_llm(data)
+    assert len(items) == 1 and items[0].kind == "bug"
+
+
+# ---------- pipeline ----------
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def make_llm(items_by_msg):
+    async def fake_extract(text, wishes):
+        return items_by_msg[text]
+    return fake_extract
+
+
+def test_same_product_three_stores_one_product(monkeypatch):
+    """Um produto, três ofertas: liga pelo modelo, mesmo com nomes diferentes."""
+    msgs = {
+        "a R$ 1": [Item(name="Monitor LG 27 UltraGear", brand="LG", model="27GR75Q-B", price=1399, url="https://www.amazon.com.br/dp/B0C3W8Z7QK")],
+        "b R$ 2": [Item(name="LG 27GR75Q 165Hz", brand="LG", model="27gr75q-b", price=1389, url="https://www.kabum.com.br/produto/461254")],
+        "c R$ 3": [Item(name="Monitor UltraGear", brand="LG", model=None, price=1379, url="https://www.amazon.com.br/dp/B0C3W8Z7QK")],
+    }
+    monkeypatch.setattr(pipeline, "extract", make_llm(msgs))
+    for i, t in enumerate(msgs):
+        run(pipeline.process_message("g", i, f"2026-11-0{i+1}T10:00:00+00:00", t, alert=False))
+    with db.session() as c:
+        assert c.execute("SELECT COUNT(*) FROM products").fetchone()[0] == 1
+        assert c.execute("SELECT COUNT(*) FROM offers").fetchone()[0] == 3
+
+
+def test_reprocess_is_idempotent(monkeypatch):
+    msgs = {"x R$ 1": [Item(name="SSD", price=300)]}
+    monkeypatch.setattr(pipeline, "extract", make_llm(msgs))
+    run(pipeline.process_message("g", 1, "2026-11-01T10:00:00+00:00", "x R$ 1"))
+    assert run(pipeline.process_message("g", 1, "2026-11-01T10:00:00+00:00", "x R$ 1")) == []
+
+
+def test_alert_on_wish_under_limit_and_bug(monkeypatch, tmp_db):
+    with db.session() as c:
+        c.execute("INSERT INTO wishes (id, query, max_price) VALUES (1, 'monitor 27', 1300)")
+    msgs = {
+        "caro R$": [Item(name="Monitor", brand="LG", model="X1", price=1500, matched_wishes=[1])],
+        "barato R$": [Item(name="Monitor", brand="LG", model="X1", price=1200, matched_wishes=[1])],
+        "bug R$": [Item(name="SSD 1TB", brand="K", model="NV2", price=99, kind="bug")],
+        "nada R$": [Item(name="Cadeira", price=500)],
+    }
+    monkeypatch.setattr(pipeline, "extract", make_llm(msgs))
+    for i, t in enumerate(msgs):
+        run(pipeline.process_message("g", i, f"2026-11-0{i+1}T10:00:00+00:00", t))
+    texts = [t for t, _ in tmp_db]
+    assert len(texts) == 2
+    assert "R$ 1.200,00" in texts[0] and "Dentro do seu limite" in texts[0]
+    assert "Possível bug de preço" in texts[1]
+
+
+def test_api_feed_and_product(monkeypatch):
+    from fastapi.testclient import TestClient
+    from faro.api import app
+
+    msgs = {f"m{i} R$": [Item(name="Mic AM8", brand="Fifine", model="AM8", price=p, url="https://www.amazon.com.br/dp/B0BX4SZ2Q1")]
+            for i, p in enumerate([300, 290, 310, 280, 250])}
+    monkeypatch.setattr(pipeline, "extract", make_llm(msgs))
+    for i, t in enumerate(msgs):
+        run(pipeline.process_message("g", i, f"2026-11-0{i+1}T10:00:00+00:00", t, alert=False))
+    cl = TestClient(app)
+    feed = cl.get("/api/feed").json()["items"]
+    assert feed[0]["price"] == 250 and feed[0]["verdict"]["level"] == "menor"
+    assert cl.get("/api/feed?filter=lows").json()["items"][0]["price"] == 250
+    prod = cl.get(f"/api/products/{feed[0]['product_id']}").json()
+    assert prod["stats"]["count"] == 5 and prod["stats"]["min"] == 250
+    assert len(prod["stores"]) == 1
+    w = cl.post("/api/wishes", json={"query": "microfone usb", "max_price": 300}).json()
+    assert cl.get("/api/wishes").json()[0]["id"] == w["id"]
+    assert cl.delete(f"/api/wishes/{w['id']}").status_code == 204
+    assert cl.post(f"/api/products/{feed[0]['product_id']}/analyze").status_code == 400

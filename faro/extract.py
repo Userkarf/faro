@@ -1,0 +1,172 @@
+"""Transforma uma mensagem do grupo em ofertas estruturadas.
+
+Com ANTHROPIC_API_KEY: usa o Claude com saída em JSON garantida por schema.
+Sem chave: cai num parser de regex simples (bom para testar, fraco com bugs
+e promoções relâmpago, que fogem do padrão).
+"""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+
+from .config import settings
+
+PRICE_RE = re.compile(r"R\$\s*([\d.]+(?:,\d{1,2})?)")
+COUPON_RE = re.compile(r"cupom[:\s]+([A-Z0-9_-]{4,})", re.I)
+
+
+@dataclass
+class Item:
+    name: str
+    price: float
+    brand: str | None = None
+    model: str | None = None
+    category: str | None = None
+    specs: list[str] = field(default_factory=list)
+    list_price: float | None = None
+    coupon: str | None = None
+    store: str | None = None
+    url: str | None = None
+    kind: str = "normal"  # normal | relampago | bug
+    matched_wishes: list[int] = field(default_factory=list)
+
+
+SYSTEM = """Você lê mensagens de grupos brasileiros de promoções e extrai as ofertas.
+
+Regras:
+- Uma mensagem pode ter zero, uma ou várias ofertas. Avisos, enquetes e conversa não são ofertas.
+- price é o preço final que a pessoa paga, já com cupom ou desconto no Pix quando a mensagem informar. Número em reais, sem símbolo.
+- list_price é o preço "de" riscado, quando existir.
+- brand e model: fabricante e código do modelo como o fabricante usa (ex.: LG, 27GR75Q-B). model é null se a mensagem não permitir identificar com segurança. Nunca invente.
+- name: nome curto e limpo do produto, sem emojis nem "OFERTA".
+- category: uma palavra em português no singular (monitor, microfone, fone, ssd, cadeira...).
+- specs: características técnicas citadas ou que fazem parte do modelo identificado (ex.: "27 polegadas", "IPS", "165 Hz"). Máximo 8.
+- kind: "bug" se a mensagem indicar erro de preço; "relampago" se indicar estoque ou tempo curto; senão "normal".
+- url: o link da oferta, copiado exatamente da mensagem.
+- matched_wishes: ids dos desejos da lista que esta oferta atende (produto compatível; ignore o preço máximo).
+"""
+
+SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["items"],
+    "properties": {
+        "items": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": [
+                    "name", "brand", "model", "category", "specs", "price",
+                    "list_price", "coupon", "store", "url", "kind", "matched_wishes",
+                ],
+                "properties": {
+                    "name": {"type": "string"},
+                    "brand": {"type": ["string", "null"]},
+                    "model": {"type": ["string", "null"]},
+                    "category": {"type": ["string", "null"]},
+                    "specs": {"type": "array", "items": {"type": "string"}},
+                    "price": {"type": "number"},
+                    "list_price": {"type": ["number", "null"]},
+                    "coupon": {"type": ["string", "null"]},
+                    "store": {"type": ["string", "null"]},
+                    "url": {"type": ["string", "null"]},
+                    "kind": {"type": "string", "enum": ["normal", "relampago", "bug"]},
+                    "matched_wishes": {"type": "array", "items": {"type": "integer"}},
+                },
+            },
+        }
+    },
+}
+
+
+def looks_like_offer(text: str) -> bool:
+    """Filtro barato antes de gastar uma chamada de LLM."""
+    return bool(text) and ("R$" in text or re.search(r"\d+[.,]\d{2}", text) is not None)
+
+
+def parse_brl(s: str) -> float:
+    return float(s.replace(".", "").replace(",", "."))
+
+
+def _from_llm(data: dict) -> list[Item]:
+    items = []
+    for it in data.get("items", []):
+        try:
+            price = float(it["price"])
+        except (TypeError, ValueError, KeyError):
+            continue
+        if price <= 0:
+            continue
+        items.append(Item(
+            name=it["name"].strip(),
+            price=price,
+            brand=it.get("brand"),
+            model=it.get("model"),
+            category=(it.get("category") or None),
+            specs=it.get("specs") or [],
+            list_price=it.get("list_price"),
+            coupon=it.get("coupon"),
+            store=it.get("store"),
+            url=it.get("url"),
+            kind=(it.get("kind") or "normal").lower(),
+            matched_wishes=it.get("matched_wishes") or [],
+        ))
+    return items
+
+
+async def extract_llm(text: str, wishes: list[dict]) -> list[Item]:
+    from anthropic import AsyncAnthropic
+
+    client = AsyncAnthropic(api_key=settings.anthropic_key)
+    wish_lines = "\n".join(f"{w['id']}: {w['query']}" for w in wishes) or "(vazia)"
+    resp = await client.messages.create(
+        model=settings.extract_model,
+        max_tokens=2000,
+        system=SYSTEM,
+        messages=[{
+            "role": "user",
+            "content": f"Lista de desejos:\n{wish_lines}\n\nMensagem:\n<<<\n{text}\n>>>",
+        }],
+        output_config={"format": {"type": "json_schema", "schema": SCHEMA}},
+    )
+    if resp.stop_reason != "end_turn":
+        return []
+    raw = next((b.text for b in resp.content if b.type == "text"), "{}")
+    return _from_llm(json.loads(raw))
+
+
+def extract_regex(text: str, wishes: list[dict]) -> list[Item]:
+    """Fallback: primeira linha com texto vira o nome, menor R$ vira o preço."""
+    prices = [parse_brl(p) for p in PRICE_RE.findall(text)]
+    if not prices:
+        return []
+    lines = [l.strip(" *_-•🔥⚡️🚨") for l in text.splitlines() if l.strip()]
+    name = next((l for l in lines if not PRICE_RE.search(l) and "http" not in l and len(l) > 6), lines[0])
+    low = text.lower()
+    kind = "bug" if "bug" in low or "erro de pre" in low else (
+        "relampago" if any(w in low for w in ("relâmpago", "relampago", "corre", "estoque baixo")) else "normal")
+    coupon = COUPON_RE.search(text)
+    urls = re.findall(r"https?://\S+", text)
+    words = set(re.findall(r"\w+", name.lower()))
+    matched = [w["id"] for w in wishes
+               if words & set(re.findall(r"\w{3,}", w["query"].lower()))]
+    return [Item(
+        name=name[:120],
+        price=min(prices),
+        list_price=max(prices) if len(prices) > 1 else None,
+        coupon=coupon.group(1) if coupon else None,
+        url=urls[0] if urls else None,
+        kind=kind,
+        category=name.split()[0].lower() if name else None,
+        matched_wishes=matched,
+    )]
+
+
+async def extract(text: str, wishes: list[dict]) -> list[Item]:
+    if not looks_like_offer(text):
+        return []
+    if settings.llm_enabled:
+        return await extract_llm(text, wishes)
+    return extract_regex(text, wishes)
