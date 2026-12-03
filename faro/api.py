@@ -17,6 +17,17 @@ from .pipeline import run_analysis
 from .pricing import judge
 
 WEB = ROOT / "web"
+
+# As ofertas anteriores do mesmo produto, como o pricing.judge() enxerga: tudo
+# que foi postado até esta oferta, sem contar ela mesma.
+_PAST = ("SELECT {} FROM offers x WHERE x.product_id = o.product_id"
+         " AND x.id <> o.id AND x.posted_at <= o.posted_at")
+# "menor preço" decidido no banco, e não depois de paginar: filtrar em Python
+# faria a página pular ofertas que o LIMIT já tinha deixado de fora.
+LOWEST = (f" AND ({_PAST.format('COUNT(*)')}) >= ?"
+          f" AND o.price <= ({_PAST.format('MIN(x.price)')}) * 1.005")
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     db.init()
@@ -59,13 +70,14 @@ def feed(filter: str = "all", q: str = "", before: str | None = None, limit: int
         args.append(before)
     if filter == "wished":
         sql += " AND EXISTS(SELECT 1 FROM offer_wishes w WHERE w.offer_id = o.id)"
+    if filter == "lows":
+        sql += LOWEST
+        args.append(settings.min_history)
     sql += " ORDER BY o.posted_at DESC, o.id DESC LIMIT ?"
-    args.append(limit * (6 if filter == "lows" else 1) + 1)
+    args.append(limit + 1)
 
     with db.session() as conn:
         items = [_offer_out(conn, o) for o in db.rows(conn.execute(sql, args).fetchall())]
-    if filter == "lows":
-        items = [o for o in items if o["verdict"]["level"] == "menor"]
     more = len(items) > limit
     items = items[:limit]
     return {"items": items, "next": items[-1]["posted_at"] if more and items else None}

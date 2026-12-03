@@ -194,3 +194,29 @@ def test_api_feed_and_product(monkeypatch):
     assert cl.get("/api/wishes").json()[0]["id"] == w["id"]
     assert cl.delete(f"/api/wishes/{w['id']}").status_code == 204
     assert cl.post(f"/api/products/{feed[0]['product_id']}/analyze").status_code == 400
+
+
+def test_api_feed_lows_paginates(monkeypatch):
+    """O filtro 'menor preço' é do banco: paginar não pode esconder oferta."""
+    from fastapi.testclient import TestClient
+    from faro.api import app
+
+    msgs = {}
+    for i, (caindo, subindo) in enumerate(zip([1000, 990, 980, 970, 960, 950],
+                                              [100, 110, 120, 130, 140, 150])):
+        msgs[f"queda {i} R$"] = [Item(name="Monitor", brand="LG", model="X1", price=caindo)]
+        msgs[f"alta {i} R$"] = [Item(name="Mic", brand="Fifine", model="AM8", price=subindo)]
+    monkeypatch.setattr(pipeline, "extract", make_llm(msgs))
+    for i, t in enumerate(msgs):
+        run(pipeline.process_message("g", i, f"2026-11-{i // 2 + 1:02d}T10:00:00+00:00", t, alert=False))
+
+    cl = TestClient(app)
+    seen, cursor = [], None
+    for _ in range(5):
+        page = cl.get("/api/feed", params={"filter": "lows", "limit": 2, "before": cursor}).json()
+        seen += [o["price"] for o in page["items"]]
+        cursor = page["next"]
+        if not cursor:
+            break
+    # Só as três últimas quedas têm histórico suficiente para ser "menor preço".
+    assert seen == [950, 960, 970]
