@@ -6,7 +6,7 @@ import pytest
 from faro import db, pipeline
 from faro.extract import Item, _from_llm, extract_regex, looks_like_offer, parse_brl
 from faro.links import store_key, store_of
-from faro.pricing import brl, judge
+from faro.pricing import Verdict, brl, judge
 
 
 @pytest.fixture(autouse=True)
@@ -172,6 +172,19 @@ def test_alert_on_all_time_low_above_limit(monkeypatch, tmp_db):
     assert len(texts) == 1
     assert "Menor preço já visto" in texts[0]
     assert "Acima do seu limite de R$ 1.300,00" in texts[0]
+
+
+def test_should_analyze_only_when_it_matters():
+    """A análise é paga: fora da lista de desejos, só oportunidade de verdade."""
+    menor = Verdict("menor", "", 1000.0, 1200.0, 5, "2026-11-01")
+    bom = Verdict("bom", "", 1000.0, 1200.0, 5, "2026-11-01")
+    desejo = [{"id": 1, "query": "monitor 27", "max_price": None}]
+
+    assert pipeline.should_analyze({"kind": "normal", "price": 1500}, bom, desejo)
+    assert pipeline.should_analyze({"kind": "bug", "price": 99}, bom, [])
+    assert pipeline.should_analyze({"kind": "normal", "price": 840}, menor, [])
+    assert not pipeline.should_analyze({"kind": "normal", "price": 995}, menor, [])
+    assert not pipeline.should_analyze({"kind": "normal", "price": 1100}, bom, [])
 
 
 def test_api_feed_and_product(monkeypatch):

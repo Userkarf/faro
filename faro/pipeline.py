@@ -15,7 +15,7 @@ from .config import settings
 from .extract import Item, extract
 from .links import expand, find_urls, store_key, store_of
 from .notify import compose, send
-from .pricing import judge_offer
+from .pricing import Verdict, judge_offer
 
 
 def slug(s: str) -> str:
@@ -70,6 +70,23 @@ def should_alert(offer: dict, level: str, wishes: list[dict]) -> bool:
                 return True
         elif level in {"bom", "novo"}:
             return True
+    return False
+
+
+def should_analyze(offer: dict, verdict: Verdict, wishes: list[dict]) -> bool:
+    """A análise é a parte cara: pesquisa na web e usa o modelo grande.
+
+    Sozinha ela só se justifica para o que eu quero comprar. Fora da lista de
+    desejos, o produto precisa ser uma oportunidade de verdade: bug de preço, ou
+    um preço bem abaixo do menor que o grupo já postou. Para o resto existe o
+    botão "Analisar produto" na interface, que eu aperto quando quiser.
+    """
+    if wishes:
+        return True
+    if offer["kind"] == "bug":
+        return True
+    if verdict.level == "menor" and verdict.min:
+        return offer["price"] <= verdict.min * (1 - settings.analyze_drop)
     return False
 
 
@@ -132,7 +149,8 @@ async def maybe_alert(offer_id: int, product_id: int, item: Item, wishes: list[d
         conn.execute("INSERT INTO alerts (offer_id) VALUES (?)", (offer_id,))
     text, kb = compose(product, offer, verdict, matched)
     await send(text, kb)  # o alerta sai primeiro; a análise vem depois, sem atrasar
-    if settings.auto_analyze and settings.llm_enabled and not product.get("insight"):
+    if (settings.auto_analyze and settings.llm_enabled and not product.get("insight")
+            and should_analyze(offer, verdict, matched)):
         asyncio.create_task(run_analysis(product_id))
 
 
