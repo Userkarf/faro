@@ -18,6 +18,11 @@ from .notify import compose, send
 from .pricing import Verdict, judge_offer
 
 
+# asyncio so guarda uma referencia fraca para as tasks que estao rodando: sem
+# segurar a nossa aqui, o coletor de lixo pode matar a analise no meio.
+_analyses: set[asyncio.Task] = set()
+
+
 def slug(s: str) -> str:
     s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower()
     return re.sub(r"[^a-z0-9]+", "-", s).strip("-")
@@ -151,7 +156,9 @@ async def maybe_alert(offer_id: int, product_id: int, item: Item, wishes: list[d
     await send(text, kb)  # o alerta sai primeiro; a análise vem depois, sem atrasar
     if (settings.auto_analyze and settings.llm_enabled and not product.get("insight")
             and should_analyze(offer, verdict, matched)):
-        asyncio.create_task(run_analysis(product_id))
+        task = asyncio.create_task(run_analysis(product_id))
+        _analyses.add(task)
+        task.add_done_callback(_analyses.discard)
 
 
 async def run_analysis(product_id: int) -> dict:
