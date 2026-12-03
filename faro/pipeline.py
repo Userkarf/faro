@@ -58,11 +58,17 @@ def resolve_product(conn: sqlite3.Connection, item: Item, skey: str | None) -> i
 def should_alert(offer: dict, level: str, wishes: list[dict]) -> bool:
     if offer["kind"] == "bug" and settings.alert_on_bugs:
         return True
+    if not wishes:
+        return False
+    # O preço máximo do desejo diz quanto você quer pagar, não o que vale saber:
+    # o menor preço já visto do produto avisa mesmo acima do limite.
+    if level == "menor":
+        return True
     for w in wishes:
         if w.get("max_price"):
             if offer["price"] <= w["max_price"]:
                 return True
-        elif level in {"menor", "bom", "novo"}:
+        elif level in {"bom", "novo"}:
             return True
     return False
 

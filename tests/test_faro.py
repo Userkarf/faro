@@ -159,6 +159,21 @@ def test_alert_on_wish_under_limit_and_bug(monkeypatch, tmp_db):
     assert "Possível bug de preço" in texts[1]
 
 
+def test_alert_on_all_time_low_above_limit(monkeypatch, tmp_db):
+    """Menor preço já visto avisa mesmo acima do limite, dizendo que está acima."""
+    with db.session() as c:
+        c.execute("INSERT INTO wishes (id, query, max_price) VALUES (1, 'monitor 27', 1300)")
+    msgs = {f"m{i} R$": [Item(name="Monitor", brand="LG", model="X1", price=p, matched_wishes=[1])]
+            for i, p in enumerate([1900, 1800, 1700, 1600])}
+    monkeypatch.setattr(pipeline, "extract", make_llm(msgs))
+    for i, t in enumerate(msgs):
+        run(pipeline.process_message("g", i, f"2026-11-0{i+1}T10:00:00+00:00", t))
+    texts = [t for t, _ in tmp_db]
+    assert len(texts) == 1
+    assert "Menor preço já visto" in texts[0]
+    assert "Acima do seu limite de R$ 1.300,00" in texts[0]
+
+
 def test_api_feed_and_product(monkeypatch):
     from fastapi.testclient import TestClient
     from faro.api import app

@@ -40,6 +40,12 @@ def compose(product: dict, offer: dict, verdict: Verdict, wishes: list[dict]) ->
         if w.get("max_price") and offer["price"] <= w["max_price"]:
             lines.append(f"Dentro do seu limite de {brl(w['max_price'])}")
             break
+    else:
+        # Chegou aqui por ser o menor preço já visto. Diga que está acima do
+        # limite, senão o alerta parece um engano.
+        limits = [w["max_price"] for w in wishes if w.get("max_price")]
+        if limits:
+            lines.append(f"Acima do seu limite de {brl(min(limits))}")
 
     buttons = []
     if offer.get("url"):
