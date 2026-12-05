@@ -1,9 +1,11 @@
 import asyncio
 import json
+import types
 
 import pytest
 
 from faro import db, pipeline
+from faro.config import pick_backend
 from faro.extract import Item, _from_llm, extract_regex, looks_like_offer, parse_brl
 from faro.links import store_key, store_of
 from faro.pricing import Verdict, brl, judge
@@ -89,6 +91,54 @@ def test_llm_payload_parsing():
     ]}
     items = _from_llm(data)
     assert len(items) == 1 and items[0].kind == "bug"
+
+
+def test_pick_backend():
+    """O local vem antes do pago, e o regex é o piso que sempre funciona."""
+    assert pick_backend("qwen3:8b", "sk-ant-xxx") == "ollama"
+    assert pick_backend("qwen3:8b", "") == "ollama"
+    assert pick_backend("", "sk-ant-xxx") == "claude"
+    assert pick_backend("", "") == "regex"
+
+
+def test_extract_ollama_sends_schema_and_parses(monkeypatch):
+    """O schema vai no campo format, que é o que garante JSON válido de volta."""
+    from faro import extract as ex
+
+    sent = {}
+    answer = {"items": [{"name": "Monitor LG 27", "brand": "LG", "model": "27GR75Q-B",
+                         "price": 1149.0, "coupon": "MONITOR10", "kind": "relampago"}]}
+
+    class FakeResponse:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"message": {"content": json.dumps(answer)}}
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def post(self, url, json):
+            sent.update(url=url, body=json)
+            return FakeResponse()
+
+    monkeypatch.setattr(ex, "httpx", types.SimpleNamespace(AsyncClient=FakeClient))
+    items = asyncio.run(ex.extract_ollama(MSG, [{"id": 1, "query": "monitor 27"}]))
+
+    assert sent["url"].endswith("/api/chat")
+    assert sent["body"]["format"] == ex.SCHEMA
+    assert sent["body"]["stream"] is False
+    assert "monitor 27" in sent["body"]["messages"][1]["content"]
+    [it] = items
+    assert it.price == 1149.0 and it.model == "27GR75Q-B" and it.kind == "relampago"
 
 
 # ---------- pipeline ----------

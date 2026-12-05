@@ -52,6 +52,7 @@ def status() -> dict:
     with db.session() as conn:
         n = conn.execute("SELECT COUNT(*) FROM offers").fetchone()[0]
     return {"llm": settings.llm_enabled, "bot": settings.bot_enabled,
+            "extract": settings.extract_backend,
             "channels": settings.channels, "offers": n}
 
 

@@ -1,14 +1,21 @@
 """Transforma uma mensagem do grupo em ofertas estruturadas.
 
-Com ANTHROPIC_API_KEY: usa o Claude com saída em JSON garantida por schema.
-Sem chave: cai num parser de regex simples (bom para testar, fraco com bugs
-e promoções relâmpago, que fogem do padrão).
+Três caminhos, nesta ordem de preferência:
+
+  ollama  modelo rodando na sua máquina. Não custa nada por mensagem.
+  claude  Haiku com saída garantida por JSON schema. Custa por mensagem.
+  regex   piso que sempre funciona. Acerta o formato padrão e erra bastante
+          em bug de preço e relâmpago, que são justamente os que fogem dele.
+
+Os três devolvem a mesma lista de Item, então o resto do Faro não muda.
 """
 from __future__ import annotations
 
 import json
 import re
 from dataclasses import dataclass, field
+
+import httpx
 
 from .config import settings
 
@@ -116,19 +123,42 @@ def _from_llm(data: dict) -> list[Item]:
     return items
 
 
+def _prompt(text: str, wishes: list[dict]) -> str:
+    wish_lines = "\n".join(f"{w['id']}: {w['query']}" for w in wishes) or "(vazia)"
+    return f"Lista de desejos:\n{wish_lines}\n\nMensagem:\n<<<\n{text}\n>>>"
+
+
+async def extract_ollama(text: str, wishes: list[dict]) -> list[Item]:
+    """Modelo local. `format` recebe o schema, então a saída já vem JSON válido.
+
+    Erro de rede sobe de propósito: a mensagem fica com processed = 0 e volta a
+    ser processada no próximo backfill, em vez de virar uma oferta perdida.
+    """
+    async with httpx.AsyncClient(timeout=120) as client:
+        r = await client.post(f"{settings.ollama_url}/api/chat", json={
+            "model": settings.ollama_model,
+            "stream": False,
+            "format": SCHEMA,
+            "options": {"temperature": 0},
+            "messages": [
+                {"role": "system", "content": SYSTEM},
+                {"role": "user", "content": _prompt(text, wishes)},
+            ],
+        })
+        r.raise_for_status()
+        raw = r.json()["message"]["content"]
+    return _from_llm(json.loads(raw))
+
+
 async def extract_llm(text: str, wishes: list[dict]) -> list[Item]:
     from anthropic import AsyncAnthropic
 
     client = AsyncAnthropic(api_key=settings.anthropic_key)
-    wish_lines = "\n".join(f"{w['id']}: {w['query']}" for w in wishes) or "(vazia)"
     resp = await client.messages.create(
         model=settings.extract_model,
         max_tokens=2000,
         system=SYSTEM,
-        messages=[{
-            "role": "user",
-            "content": f"Lista de desejos:\n{wish_lines}\n\nMensagem:\n<<<\n{text}\n>>>",
-        }],
+        messages=[{"role": "user", "content": _prompt(text, wishes)}],
         output_config={"format": {"type": "json_schema", "schema": SCHEMA}},
     )
     if resp.stop_reason != "end_turn":
@@ -167,6 +197,9 @@ def extract_regex(text: str, wishes: list[dict]) -> list[Item]:
 async def extract(text: str, wishes: list[dict]) -> list[Item]:
     if not looks_like_offer(text):
         return []
-    if settings.llm_enabled:
+    backend = settings.extract_backend
+    if backend == "ollama":
+        return await extract_ollama(text, wishes)
+    if backend == "claude":
         return await extract_llm(text, wishes)
     return extract_regex(text, wishes)

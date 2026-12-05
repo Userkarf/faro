@@ -23,6 +23,19 @@ def _bool(name: str, default: bool = False) -> bool:
     return raw.strip().lower() in {"1", "true", "sim", "yes", "on"}
 
 
+def pick_backend(ollama_model: str, anthropic_key: str) -> str:
+    """Quem transforma mensagem em oferta: modelo local, Claude ou regex.
+
+    O local tem preferência porque não custa nada. O regex é o piso: funciona
+    sem nada configurado, só erra mais nas mensagens fora do padrão.
+    """
+    if ollama_model:
+        return "ollama"
+    if anthropic_key:
+        return "claude"
+    return "regex"
+
+
 @dataclass(frozen=True)
 class Settings:
     # Telegram (conta pessoal, via Telethon) para LER os grupos
@@ -40,6 +53,10 @@ class Settings:
     extract_model: str = os.getenv("FARO_EXTRACT_MODEL", "claude-haiku-5-5")
     analyze_model: str = os.getenv("FARO_ANALYZE_MODEL", "claude-sonnet-5-5")
 
+    # Modelo local via Ollama, para extrair sem pagar. Vazio = não usa.
+    ollama_model: str = os.getenv("FARO_OLLAMA_MODEL", "")
+    ollama_url: str = os.getenv("FARO_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
+
     # App
     db_path: str = os.getenv("FARO_DB", str(ROOT / "data" / "faro.db"))
     host: str = os.getenv("FARO_HOST", "127.0.0.1")
@@ -54,7 +71,12 @@ class Settings:
 
     @property
     def llm_enabled(self) -> bool:
+        """Só a análise do produto exige o Claude: ela pesquisa na web."""
         return bool(self.anthropic_key)
+
+    @property
+    def extract_backend(self) -> str:
+        return pick_backend(self.ollama_model, self.anthropic_key)
 
     @property
     def bot_enabled(self) -> bool:
