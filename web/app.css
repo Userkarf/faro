@@ -228,6 +228,14 @@ h2 {
 .insight-foot { display: flex; align-items: center; gap: 12px; margin-top: 24px; flex-wrap: wrap; }
 .note { color: var(--muted); font-size: 14px; margin: 0; }
 
+.prompt-box {
+  margin: 12px 0 0; padding: 12px 14px;
+  background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius);
+  font: 13px/1.5 var(--sans); color: var(--muted);
+  white-space: pre-wrap; overflow-wrap: break-word;
+}
+.insight details.all { margin-top: 16px; }
+
 details.all { margin-top: 40px; }
 details.all summary {
   cursor: pointer; color: var(--muted); font-size: 14px; list-style: none;

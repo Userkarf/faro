@@ -203,14 +203,72 @@ function chart(offers, stats, width) {
   return svg;
 }
 
-function insightBlock(p, llm) {
+// Sem chave de API, a análise não desaparece: ela vira um prompt pronto para
+// colar no Claude, no ChatGPT ou onde a pessoa já tiver assinatura.
+function analysisPrompt(p, best) {
+  const ident = [p.brand, p.model].filter(Boolean).join(" ");
+  const linhas = [
+    "Estou pensando em comprar este produto numa promoção e quero saber se vale a pena.",
+    "",
+    `Produto: ${p.name}`,
+  ];
+  if (ident) linhas.push(`Marca e modelo: ${ident}`);
+  if (p.specs?.length) linhas.push(`Especificações citadas: ${p.specs.join(", ")}`);
+  if (best) linhas.push(`Preço na promoção: ${brl(best.price)}${best.store_label ? ` ${atStore(best)}` : ""}`);
+  if (best?.url) linhas.push(`Link: ${best.url}`);
+  linhas.push(
+    "",
+    "Pesquise reviews confiáveis do modelo exato (sites especializados, RTINGS, canais conhecidos, Reclame Aqui, fóruns) e me responda:",
+    "1. Resumo em duas ou três frases do que ele é e como se sai.",
+    "2. Prós e contras, em listas curtas.",
+    "3. Para quem faz sentido e quando outra escolha é melhor.",
+    "4. O que compradores relatam, incluindo defeitos recorrentes.",
+    "5. Veredito considerando o preço acima: vale, depende ou evite.",
+    "",
+    "Explique cada característica técnica em linguagem simples: o que significa e por que importa. Se não achar informação do modelo exato, diga isso em vez de generalizar.",
+  );
+  return linhas.join("\n");
+}
+
+function freeInsight(p, best) {
+  const box = h("div", { class: "insight" });
+  const prompt = analysisPrompt(p, best);
+  const busca = encodeURIComponent([p.brand, p.model].filter(Boolean).join(" ") || p.name);
+  const copy = h("button", { class: "btn", onclick: async () => {
+    try {
+      await navigator.clipboard.writeText(prompt);
+      toast("Prompt copiado. Cole no Claude ou onde preferir.");
+    } catch {
+      // Fora de https o navegador bloqueia a área de transferência.
+      toast("Seu navegador não liberou a cópia. O texto está aberto abaixo.");
+      details.open = true;
+    }
+  } }, "Copiar prompt de análise");
+  const details = h("details", { class: "all" },
+    h("summary", {}, "Ver o texto do prompt"),
+    h("pre", { class: "prompt-box" }, prompt));
+
+  box.append(
+    h("p", { class: "prose" }, "Sem chave da API, o Faro não gera a análise sozinho. Ele monta o texto com o modelo, as especificações e o preço, e você cola onde já tem assinatura."),
+    copy,
+    details,
+    h("h3", {}, "Pesquisar direto"),
+    h("ul", { class: "sources" },
+      h("li", {}, h("a", { href: `https://www.google.com/search?q=${busca}+review`, target: "_blank", rel: "noopener" }, "Reviews no Google ↗")),
+      h("li", {}, h("a", { href: `https://www.google.com/search?q=${busca}+problema+defeito`, target: "_blank", rel: "noopener" }, "Problemas relatados ↗")),
+      h("li", {}, h("a", { href: `https://www.youtube.com/results?search_query=${busca}+review`, target: "_blank", rel: "noopener" }, "Análises no YouTube ↗"))),
+  );
+  return box;
+}
+
+function insightBlock(p, llm, best) {
   const box = h("div", { class: "insight" });
   const run = async (btn) => {
     btn.disabled = true;
     btn.textContent = "Pesquisando reviews…";
     try {
       p.insight = await api(`/products/${p.id}/analyze`, { method: "POST" });
-      box.replaceWith(insightBlock(p, llm));
+      box.replaceWith(insightBlock(p, llm, best));
     } catch (e) {
       toast(e.message);
       btn.disabled = false;
@@ -219,10 +277,7 @@ function insightBlock(p, llm) {
   };
   const i = p.insight;
   if (!i) {
-    if (!llm) {
-      box.append(h("p", { class: "note" }, "Para analisar prós, contras e reputação, adicione ", h("code", {}, "ANTHROPIC_API_KEY"), " ao .env e reinicie."));
-      return box;
-    }
+    if (!llm) return freeInsight(p, best);
     const btn = h("button", { class: "btn", onclick: () => run(btn) }, "Analisar produto");
     box.append(h("p", { class: "prose" }, "O Faro pesquisa reviews do modelo e explica cada característica em linguagem simples."), btn);
     return box;
@@ -292,7 +347,7 @@ async function renderProduct(id) {
     ) : null,
 
     h("h2", {}, "Análise"),
-    insightBlock(p, status.llm),
+    insightBlock(p, status.llm, best),
 
     h("details", { class: "all" },
       h("summary", {}, `Todas as ofertas (${offers.length})`),
