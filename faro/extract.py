@@ -58,7 +58,11 @@ Regras:
   (monitor, ssd, fone, furadeira, toalha, mochila, tenis, aquecedor, panela...).
 - specs: características citadas ou que fazem parte do modelo identificado (ex.: "27 polegadas",
   "IPS", "165 Hz", "151 peças", "100% algodão", "220V"). Lista vazia é resposta válida. Máximo 8.
-- kind: "bug" se a mensagem indicar erro de preço; "relampago" se indicar estoque ou tempo curto; senão "normal".
+- kind: "bug" se a mensagem indicar erro de preço OU se o preço for absurdo para aquele produto
+  (cortador de grama a gasolina por R$ 4, televisão por R$ 30). Preço absurdo é o caso mais
+  valioso do Faro: NUNCA descarte a oferta por achar o preço impossível. Extraia o preço como
+  está escrito e marque "bug" — quem decide se vale a pena é a pessoa.
+  "relampago" se indicar estoque ou tempo curto; senão "normal".
 - url: o link da oferta, copiado exatamente da mensagem.
 - matched_wishes: ids dos desejos da lista que esta oferta atende (produto compatível; ignore o preço máximo).
 """

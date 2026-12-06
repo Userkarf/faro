@@ -6,6 +6,7 @@ backfill  percorre o histórico do grupo para montar a base de preços (sem aler
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 
 import httpx
 from telethon import TelegramClient, events
@@ -44,7 +45,16 @@ async def live(client: TelegramClient) -> None:
     await client.run_until_disconnected()
 
 
-async def backfill(client: TelegramClient, limit: int | None, concurrency: int = 4) -> None:
+async def backfill(client: TelegramClient, limit: int | None, dias: int | None = None,
+                   concurrency: int = 4) -> None:
+    """Percorre o histórico dos grupos e extrai as ofertas, sem alertar.
+
+    `dias` recorta uma janela a partir de hoje, e é o que torna isso viável: os
+    grupos somam mais de 650 mil mensagens, e a extração local leva ~1,6 s em
+    cada uma que parece oferta. Para saber o menor preço já visto de um produto,
+    alguns meses bastam — preço de um ano atrás não é mais comparável.
+    """
+    desde = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=dias)) if dias else None
     http = httpx.AsyncClient(follow_redirects=True, timeout=6)
     sem = asyncio.Semaphore(concurrency)
     total = 0
@@ -64,7 +74,10 @@ async def backfill(client: TelegramClient, limit: int | None, concurrency: int =
         tasks = []
         # reverse=True: do mais antigo para o mais novo, assim o veredito de cada
         # oferta só enxerga o que veio antes dela.
-        async for msg in client.iter_messages(entity, limit=limit, reverse=limit is None):
+        # reverse: do mais antigo para o mais novo, e com `desde` o Telegram
+        # já começa na data do corte em vez de nos trazer tudo.
+        async for msg in client.iter_messages(entity, limit=limit, offset_date=desde,
+                                              reverse=limit is None or desde is not None):
             if msg.message:
                 tasks.append(asyncio.create_task(handle(chat_id, msg)))
             if len(tasks) >= 200:

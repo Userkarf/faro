@@ -1,7 +1,7 @@
 """Linha de comando.
 
   python -m faro login            primeiro acesso ao Telegram (pede código no celular)
-  python -m faro backfill [-n N]  importa o histórico dos grupos
+  python -m faro backfill [-d N]  importa o histórico dos grupos (-d: últimos N dias)
   python -m faro reprocess [-n N] relê o que já está no banco com o extrator de hoje
   python -m faro run              coletor ao vivo + interface web, num processo só
   python -m faro serve            só a interface web
@@ -39,12 +39,12 @@ async def _login() -> None:
     await client.disconnect()
 
 
-async def _backfill(limit: int | None) -> None:
+async def _backfill(limit: int | None, dias: int | None) -> None:
     from .collector import backfill, make_client
 
     client = make_client()
     await client.start()
-    await backfill(client, limit)
+    await backfill(client, limit, dias)
     await client.disconnect()
 
 
@@ -60,6 +60,7 @@ def main() -> None:
     sub.add_parser("login")
     b = sub.add_parser("backfill")
     b.add_argument("-n", "--limit", type=int, default=None, help="só as N mensagens mais recentes de cada grupo")
+    b.add_argument("-d", "--dias", type=int, default=None, help="só as mensagens dos últimos N dias")
     r = sub.add_parser("reprocess", help="relê as mensagens guardadas: apaga as ofertas delas e extrai de novo")
     r.add_argument("-n", "--limit", type=int, default=None, help="só as N mensagens mais recentes")
     sub.add_parser("run")
@@ -71,7 +72,7 @@ def main() -> None:
     if args.cmd == "login":
         asyncio.run(_login())
     elif args.cmd == "backfill":
-        asyncio.run(_backfill(args.limit))
+        asyncio.run(_backfill(args.limit, args.dias))
     elif args.cmd == "reprocess":
         asyncio.run(_reprocess(args.limit))
     elif args.cmd == "run":
