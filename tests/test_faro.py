@@ -110,6 +110,9 @@ def test_extract_ollama_sends_schema_and_parses(monkeypatch):
                          "price": 1149.0, "coupon": "MONITOR10", "kind": "relampago"}]}
 
     class FakeResponse:
+        status_code = 200
+        text = ""
+
         def raise_for_status(self):
             pass
 
@@ -136,6 +139,8 @@ def test_extract_ollama_sends_schema_and_parses(monkeypatch):
     assert sent["url"].endswith("/api/chat")
     assert sent["body"]["format"] == ex.SCHEMA
     assert sent["body"]["stream"] is False
+    assert sent["body"]["think"] is False      # pensar aqui é só espera
+    assert sent["body"]["keep_alive"]          # senão o modelo cai do disco a cada 5 min
     assert "monitor 27" in sent["body"]["messages"][1]["content"]
     [it] = items
     assert it.price == 1149.0 and it.model == "27GR75Q-B" and it.kind == "relampago"

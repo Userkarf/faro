@@ -56,6 +56,10 @@ class Settings:
     # Modelo local via Ollama, para extrair sem pagar. Vazio = não usa.
     ollama_model: str = os.getenv("FARO_OLLAMA_MODEL", "")
     ollama_url: str = os.getenv("FARO_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
+    # Quanto tempo o Ollama segura o modelo na memória da placa. Recarregar do
+    # disco custa dezenas de segundos, e o coletor fica horas sem mensagem.
+    ollama_keep_alive: str = os.getenv("FARO_OLLAMA_KEEP_ALIVE", "30m")
+    ollama_timeout: float = float(os.getenv("FARO_OLLAMA_TIMEOUT", "300"))
 
     # App
     db_path: str = os.getenv("FARO_DB", str(ROOT / "data" / "faro.db"))

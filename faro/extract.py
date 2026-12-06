@@ -43,9 +43,10 @@ SYSTEM = """Você lê mensagens de grupos brasileiros de promoções e extrai as
 
 Regras:
 - Uma mensagem pode ter zero, uma ou várias ofertas. Avisos, enquetes e conversa não são ofertas.
+- Se a mensagem anuncia o mesmo produto em mais de uma loja, devolva UMA OFERTA POR LOJA, cada uma com seu preço, seu cupom e seu link. Elas não são a mesma oferta.
 - price é o preço final que a pessoa paga, já com cupom ou desconto no Pix quando a mensagem informar. Número em reais, sem símbolo.
-- list_price é o preço "de" riscado, quando existir.
-- brand e model: fabricante e código do modelo como o fabricante usa (ex.: LG, 27GR75Q-B). model é null se a mensagem não permitir identificar com segurança. Nunca invente.
+- list_price é o preço "de" riscado da MESMA loja. O preço de outra loja nunca é list_price.
+- brand e model: fabricante e código do modelo. Copie o código só se ele estiver escrito na mensagem; se a mensagem só diz a linha comercial ou as especificações, model é null. Deduzir o código a partir das características é inventar, e faz o Faro juntar produtos diferentes.
 - name: nome curto e limpo do produto, sem emojis nem "OFERTA".
 - category: uma palavra em português no singular (monitor, microfone, fone, ssd, cadeira...).
 - specs: características técnicas citadas ou que fazem parte do modelo identificado (ex.: "27 polegadas", "IPS", "165 Hz"). Máximo 8.
@@ -109,14 +110,14 @@ def _from_llm(data: dict) -> list[Item]:
         items.append(Item(
             name=it["name"].strip(),
             price=price,
-            brand=it.get("brand"),
-            model=it.get("model"),
+            brand=(it.get("brand") or "").strip() or None,
+            model=(it.get("model") or "").strip() or None,
             category=(it.get("category") or None),
             specs=it.get("specs") or [],
             list_price=it.get("list_price"),
-            coupon=it.get("coupon"),
-            store=it.get("store"),
-            url=it.get("url"),
+            coupon=(it.get("coupon") or "").strip() or None,
+            store=(it.get("store") or "").strip() or None,
+            url=(it.get("url") or "").strip() or None,
             kind=(it.get("kind") or "normal").lower(),
             matched_wishes=it.get("matched_wishes") or [],
         ))
@@ -134,17 +135,24 @@ async def extract_ollama(text: str, wishes: list[dict]) -> list[Item]:
     Erro de rede sobe de propósito: a mensagem fica com processed = 0 e volta a
     ser processada no próximo backfill, em vez de virar uma oferta perdida.
     """
-    async with httpx.AsyncClient(timeout=120) as client:
-        r = await client.post(f"{settings.ollama_url}/api/chat", json={
-            "model": settings.ollama_model,
-            "stream": False,
-            "format": SCHEMA,
-            "options": {"temperature": 0},
-            "messages": [
-                {"role": "system", "content": SYSTEM},
-                {"role": "user", "content": _prompt(text, wishes)},
-            ],
-        })
+    payload = {
+        "model": settings.ollama_model,
+        "stream": False,
+        "format": SCHEMA,
+        "keep_alive": settings.ollama_keep_alive,
+        "options": {"temperature": 0},
+        "messages": [
+            {"role": "system", "content": SYSTEM},
+            {"role": "user", "content": _prompt(text, wishes)},
+        ],
+    }
+    url = f"{settings.ollama_url}/api/chat"
+    async with httpx.AsyncClient(timeout=settings.ollama_timeout) as client:
+        # Modelos de raciocínio pensam antes de responder. Aqui isso é só espera:
+        # a resposta já está presa ao schema, e extrair preço não precisa disso.
+        r = await client.post(url, json={**payload, "think": False})
+        if r.status_code == 400 and "think" in r.text.lower():
+            r = await client.post(url, json=payload)  # modelo sem modo de pensar
         r.raise_for_status()
         raw = r.json()["message"]["content"]
     return _from_llm(json.loads(raw))
