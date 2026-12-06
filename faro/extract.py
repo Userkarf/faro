@@ -53,7 +53,10 @@ Regras:
 - price é o preço final que a pessoa paga, já com cupom ou desconto no Pix quando a mensagem informar. Número em reais, sem símbolo.
 - list_price é o preço "de" riscado da MESMA loja. O preço de outra loja nunca é list_price.
 - brand e model: fabricante e código do modelo. Copie o código só se ele estiver escrito na mensagem; se a mensagem só diz a linha comercial ou as especificações, model é null. Deduzir o código a partir das características é inventar, e faz o Faro juntar produtos diferentes.
-- name: nome curto e limpo do produto, sem emojis nem "OFERTA".
+- name: nome curto e limpo do produto, tirado DA MENSAGEM, sem emojis nem "OFERTA".
+  Nunca use o texto de um desejo como nome. A lista de desejos existe só para preencher
+  matched_wishes: se a mensagem diz "Cadeira Gamer TGT Heron TC3" e o desejo diz "cadeira
+  gamer", o name é "Cadeira Gamer TGT Heron TC3".
 - category: uma palavra em português no singular, da categoria que o produto tiver mesmo
   (monitor, ssd, fone, furadeira, toalha, mochila, tenis, aquecedor, panela...).
 - specs: características citadas ou que fazem parte do modelo identificado (ex.: "27 polegadas",
