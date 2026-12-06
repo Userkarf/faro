@@ -190,6 +190,11 @@ async def reprocess(limit: int | None = None) -> int:
                          (m["chat_id"], m["message_id"]))
             conn.execute("UPDATE messages SET processed = 0 WHERE chat_id = ? AND message_id = ?",
                          (m["chat_id"], m["message_id"]))
+        # Produto que ficou sem nenhuma oferta é lixo da extração antiga, e
+        # apagá-lo agora é o que faz a releitura se curar: por cascata vai
+        # embora o vínculo em product_links. Sem isso, um id de loja lido
+        # errado continuaria atraindo os produtos novos para o produto errado.
+        conn.execute("DELETE FROM products WHERE id NOT IN (SELECT product_id FROM offers)")
 
     http = httpx.AsyncClient(follow_redirects=True, timeout=6)
     total = 0

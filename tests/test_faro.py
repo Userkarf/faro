@@ -305,3 +305,27 @@ def test_api_feed_lows_paginates(monkeypatch):
             break
     # Só as três últimas quedas têm histórico suficiente para ser "menor preço".
     assert seen == [950, 960, 970]
+
+
+def test_link_de_live_do_meli_nao_vira_id_de_produto():
+    """A URL de Live do Mercado Livre repete a mesma imagem de capa para todos
+    os itens; o id que aparece lá não identifica o produto anunciado."""
+    live = ("https://www.mercadolivre.com.br/scfeed/?type=live&short_id=NfTfpFe"
+            "&og_image=https%3A%2F%2Fhttp2.mlstatic.com%2FD_NQ_NP_933745-"
+            "MLA113412284913_062026-F.jpg&og_title=Exclusivos")
+    assert store_key(live) is None
+    real = "https://produto.mercadolivre.com.br/MLB-3011223344-microfone"
+    assert store_key(real) == "mercadolivre:MLB3011223344"
+
+
+def test_preco_de_zero_e_cupom_que_nao_e_codigo_viram_nulo():
+    items = _from_llm({"items": [{
+        "name": "Tenis", "price": 154, "list_price": 0,
+        "coupon": "Resgate cupom da loja", "store": "", "url": "", "kind": "normal",
+    }]})
+    assert items[0].list_price is None
+    assert items[0].coupon is None
+    assert items[0].store is None
+    ok = _from_llm({"items": [{"name": "X", "price": 10, "list_price": 20,
+                                  "coupon": "MONITOR10", "kind": "normal"}]})
+    assert ok[0].list_price == 20 and ok[0].coupon == "MONITOR10"

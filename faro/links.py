@@ -61,7 +61,11 @@ def store_key(url: str) -> str | None:
         m = re.search(r"/(?:dp|gp/product|gp/aw/d)/([A-Z0-9]{10})", path, re.I)
         return f"amazon:{m.group(1).upper()}" if m else None
     if store == "mercadolivre":
-        m = re.search(r"(ML[A-Z])-?(\d{6,})", url, re.I)
+        # Só no caminho, nunca na query: os links de Live do Meli carregam a
+        # imagem de capa em og_image=...MLA113412284913..., igual para todos os
+        # itens da transmissão. Lendo a URL inteira, produtos diferentes viravam
+        # um só e o histórico de preço misturava tênis com babá eletrônica.
+        m = re.search(r"(ML[A-Z])-?(\d{6,})", path, re.I)
         return f"mercadolivre:{m.group(1).upper()}{m.group(2)}" if m else None
     if store == "kabum":
         m = re.search(r"/produto/(\d+)", path)

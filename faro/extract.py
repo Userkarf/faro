@@ -98,6 +98,25 @@ def parse_brl(s: str) -> float:
     return float(s.replace(".", "").replace(",", "."))
 
 
+def _positive(v: object) -> float | None:
+    """Preço "de" só existe se for número maior que zero: o modelo devolve 0.0
+    quando a mensagem não tem preço riscado, e 0 viraria desconto de 100%."""
+    try:
+        n = float(v)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    return n if n > 0 else None
+
+
+def _coupon(v: object) -> str | None:
+    """Cupom é código para digitar. "Resgate cupom da loja" é instrução, não
+    código: entra no alerta como se bastasse colar e não desconta nada."""
+    c = (v or "").strip() if isinstance(v, str) else ""
+    if not c or " " in c or len(c) > 24:
+        return None
+    return c
+
+
 def _from_llm(data: dict) -> list[Item]:
     items = []
     for it in data.get("items", []):
@@ -114,8 +133,8 @@ def _from_llm(data: dict) -> list[Item]:
             model=(it.get("model") or "").strip() or None,
             category=(it.get("category") or None),
             specs=it.get("specs") or [],
-            list_price=it.get("list_price"),
-            coupon=(it.get("coupon") or "").strip() or None,
+            list_price=_positive(it.get("list_price")),
+            coupon=_coupon(it.get("coupon")),
             store=(it.get("store") or "").strip() or None,
             url=(it.get("url") or "").strip() or None,
             kind=(it.get("kind") or "normal").lower(),
