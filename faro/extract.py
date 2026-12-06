@@ -43,13 +43,21 @@ SYSTEM = """Você lê mensagens de grupos brasileiros de promoções e extrai as
 
 Regras:
 - Uma mensagem pode ter zero, uma ou várias ofertas. Avisos, enquetes e conversa não são ofertas.
+- Cupom não é produto. Post que só divulga cupom tem ZERO ofertas, mesmo citando valores ("R$ 40 OFF
+  em R$ 199", "15% OFF, limite de R$ 50") e mesmo com tutorial de resgate. Esses valores são regra do
+  cupom, não preço de nada.
+- QUALQUER categoria de produto conta: eletrônico, ferramenta, roupa, tênis, cama e banho, utensílio
+  de cozinha, brinquedo, decoração, mercado. Se a mensagem cita um produto e um preço, é uma oferta.
+  Não existe produto "sem importância": a lista de desejos filtra depois, não você.
 - Se a mensagem anuncia o mesmo produto em mais de uma loja, devolva UMA OFERTA POR LOJA, cada uma com seu preço, seu cupom e seu link. Elas não são a mesma oferta.
 - price é o preço final que a pessoa paga, já com cupom ou desconto no Pix quando a mensagem informar. Número em reais, sem símbolo.
 - list_price é o preço "de" riscado da MESMA loja. O preço de outra loja nunca é list_price.
 - brand e model: fabricante e código do modelo. Copie o código só se ele estiver escrito na mensagem; se a mensagem só diz a linha comercial ou as especificações, model é null. Deduzir o código a partir das características é inventar, e faz o Faro juntar produtos diferentes.
 - name: nome curto e limpo do produto, sem emojis nem "OFERTA".
-- category: uma palavra em português no singular (monitor, microfone, fone, ssd, cadeira...).
-- specs: características técnicas citadas ou que fazem parte do modelo identificado (ex.: "27 polegadas", "IPS", "165 Hz"). Máximo 8.
+- category: uma palavra em português no singular, da categoria que o produto tiver mesmo
+  (monitor, ssd, fone, furadeira, toalha, mochila, tenis, aquecedor, panela...).
+- specs: características citadas ou que fazem parte do modelo identificado (ex.: "27 polegadas",
+  "IPS", "165 Hz", "151 peças", "100% algodão", "220V"). Lista vazia é resposta válida. Máximo 8.
 - kind: "bug" se a mensagem indicar erro de preço; "relampago" se indicar estoque ou tempo curto; senão "normal".
 - url: o link da oferta, copiado exatamente da mensagem.
 - matched_wishes: ids dos desejos da lista que esta oferta atende (produto compatível; ignore o preço máximo).
