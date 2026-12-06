@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import sys
 
 import uvicorn
 
@@ -74,6 +75,11 @@ async def _reprocess(limit: int | None) -> None:
 
 
 def main() -> None:
+    # Saída linha a linha: com o log redirecionado para arquivo o Python
+    # acumula em bloco, e num trabalho de uma hora o arquivo fica vazio
+    # enquanto tudo acontece. Aqui no topo vale para todo print do programa.
+    sys.stdout.reconfigure(line_buffering=True)
+
     ap = argparse.ArgumentParser(prog="faro")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("login")
