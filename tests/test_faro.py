@@ -209,6 +209,23 @@ def test_alert_on_wish_under_limit_and_bug(monkeypatch, tmp_db):
     assert "Possível bug de preço" in texts[1]
 
 
+def test_reprocess_replaces_offers(monkeypatch):
+    """Extrator melhorou: a oferta antiga sai, a nova entra, sem duplicar."""
+    monkeypatch.setattr(pipeline, "extract", make_llm({"x R$ 1": [Item(name="SSD", price=300)]}))
+    run(pipeline.process_message("g", 1, "2026-11-01T10:00:00+00:00", "x R$ 1", alert=False))
+
+    melhor = {"x R$ 1": [Item(name="SSD Kingston NV2 1 TB", brand="Kingston",
+                              model="SNV2S/1000G", price=289.9)]}
+    monkeypatch.setattr(pipeline, "extract", make_llm(melhor))
+    assert run(pipeline.reprocess()) == 1
+
+    with db.session() as c:
+        offers = db.rows(c.execute("SELECT price FROM offers").fetchall())
+        done = c.execute("SELECT processed FROM messages").fetchone()["processed"]
+    assert [o["price"] for o in offers] == [289.9]
+    assert done == 1
+
+
 def test_alert_on_all_time_low_above_limit(monkeypatch, tmp_db):
     """Menor preço já visto avisa mesmo acima do limite, dizendo que está acima."""
     with db.session() as c:

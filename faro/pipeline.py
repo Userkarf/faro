@@ -161,6 +161,54 @@ async def maybe_alert(offer_id: int, product_id: int, item: Item, wishes: list[d
         task.add_done_callback(_analyses.discard)
 
 
+async def reprocess(limit: int | None = None) -> int:
+    """Lê de novo as mensagens que já estão no banco, com o extrator de hoje.
+
+    É o par da decisão de guardar a mensagem crua: trocar de modelo ou melhorar
+    o prompt não obriga a coletar tudo de novo no Telegram.
+
+    As ofertas das mensagens relidas são apagadas antes, senão a extração nova
+    conviveria com a antiga. Isso leva junto, por cascata, os vínculos com
+    desejos e o registro de alerta já enviado. Os produtos ficam, porque é neles
+    que mora a análise. E nada alerta: isto é releitura de histórico.
+    """
+    with db.session() as conn:
+        rows = db.rows(conn.execute(
+            "SELECT chat_id, message_id, posted_at, text FROM messages"
+            " ORDER BY posted_at DESC, message_id DESC LIMIT ?",
+            (limit if limit else -1,)).fetchall())  # LIMIT -1 no SQLite é "sem limite"
+    # Do mais antigo para o mais novo: o veredito de cada oferta só pode enxergar
+    # o que veio antes dela.
+    msgs = list(reversed(rows))
+    if not msgs:
+        print("Nenhuma mensagem guardada para reprocessar.")
+        return 0
+
+    with db.session() as conn:
+        for m in msgs:
+            conn.execute("DELETE FROM offers WHERE chat_id = ? AND message_id = ?",
+                         (m["chat_id"], m["message_id"]))
+            conn.execute("UPDATE messages SET processed = 0 WHERE chat_id = ? AND message_id = ?",
+                         (m["chat_id"], m["message_id"]))
+
+    http = httpx.AsyncClient(follow_redirects=True, timeout=6)
+    total = 0
+    try:
+        for i, m in enumerate(msgs, 1):
+            try:
+                ids = await process_message(m["chat_id"], m["message_id"], m["posted_at"],
+                                            m["text"], alert=False, http=http)
+                total += len(ids)
+            except Exception as exc:
+                print(f"[erro] mensagem {m['message_id']}: {exc!r}")
+            if i % 100 == 0:
+                print(f"{i}/{len(msgs)} mensagens, {total} ofertas até agora")
+    finally:
+        await http.aclose()
+    print(f"Pronto: {len(msgs)} mensagens relidas, {total} ofertas.")
+    return total
+
+
 async def run_analysis(product_id: int) -> dict:
     with db.session() as conn:
         product = db.row(conn.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone())

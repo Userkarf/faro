@@ -37,6 +37,7 @@ Quer ver a interface antes de configurar qualquer coisa? `python -m faro demo` c
 |---|---|
 | `python -m faro login` | Cria a sessão do Telegram em `data/faro.session` |
 | `python -m faro backfill [-n N]` | Lê o histórico dos grupos. Sem `-n`, lê tudo, do mais antigo ao mais novo |
+| `python -m faro reprocess [-n N]` | Relê as mensagens já guardadas com o extrator atual. Apaga as ofertas delas e extrai de novo, sem alertar. Serve para quando você troca de modelo ou melhora o prompt |
 | `python -m faro run` | Escuta mensagens novas e serve a interface, num processo só |
 | `python -m faro serve` | Só a interface |
 | `python -m faro demo` | Interface com dados de exemplo |
