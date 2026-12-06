@@ -71,11 +71,14 @@ CREATE UNIQUE INDEX IF NOT EXISTS offers_once
     ON offers(chat_id, message_id, product_id, COALESCE(store, ''), price);
 
 CREATE TABLE IF NOT EXISTS wishes (
-    id          INTEGER PRIMARY KEY,
-    query       TEXT NOT NULL,
-    max_price   REAL,
-    active      INTEGER NOT NULL DEFAULT 1,
-    created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+    id            INTEGER PRIMARY KEY,
+    query         TEXT NOT NULL,
+    max_price     REAL,
+    active        INTEGER NOT NULL DEFAULT 1,
+    created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+    -- Quando o histórico dos grupos já foi varrido com este termo. Nulo = o
+    -- coletor ainda tem esse trabalho para fazer.
+    caught_up_at  TEXT
 );
 
 CREATE TABLE IF NOT EXISTS offer_wishes (
@@ -101,9 +104,19 @@ def connect(path: str | None = None) -> sqlite3.Connection:
     return conn
 
 
+# Coluna que foi aparecendo depois: CREATE TABLE IF NOT EXISTS não mexe em
+# tabela que já existe, então banco antigo precisa do ALTER.
+MIGRACOES = [("wishes", "caught_up_at", "TEXT")]
+
+
 def init(path: str | None = None) -> None:
     with connect(path) as conn:
         conn.executescript(SCHEMA)
+        for tabela, coluna, tipo in MIGRACOES:
+            tem = any(r["name"] == coluna for r in conn.execute(f"PRAGMA table_info({tabela})"))
+            if not tem:
+                conn.execute(f"ALTER TABLE {tabela} ADD COLUMN {coluna} {tipo}")
+                print(f"[banco] coluna {tabela}.{coluna} criada")
 
 
 @contextmanager

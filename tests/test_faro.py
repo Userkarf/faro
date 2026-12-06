@@ -329,3 +329,35 @@ def test_preco_de_zero_e_cupom_que_nao_e_codigo_viram_nulo():
     ok = _from_llm({"items": [{"name": "X", "price": 10, "list_price": 20,
                                   "coupon": "MONITOR10", "kind": "normal"}]})
     assert ok[0].list_price == 20 and ok[0].coupon == "MONITOR10"
+
+
+def test_desejo_novo_fica_pendente_de_historico():
+    """O coletor descobre o que buscar pelo banco, não por aviso da API: se a
+    máquina reiniciar no meio da varredura, o desejo continua pendente."""
+    from faro.collector import pendentes
+    with db.session() as conn:
+        novo = conn.execute("INSERT INTO wishes (query) VALUES ('monitor')").lastrowid
+        feito = conn.execute("INSERT INTO wishes (query, caught_up_at)"
+                             " VALUES ('ssd', datetime('now'))").lastrowid
+        desligado = conn.execute("INSERT INTO wishes (query, active) VALUES ('fone', 0)").lastrowid
+    ids = [w["id"] for w in pendentes()]
+    assert novo in ids
+    assert feito not in ids and desligado not in ids
+
+
+def test_migracao_cria_coluna_em_banco_antigo(tmp_path):
+    """Banco que nasceu antes da coluna: CREATE TABLE IF NOT EXISTS não mexe
+    em tabela existente, então o init precisa do ALTER."""
+    import sqlite3
+    antigo = str(tmp_path / "antigo.db")
+    con = sqlite3.connect(antigo)
+    con.execute("CREATE TABLE wishes (id INTEGER PRIMARY KEY, query TEXT NOT NULL,"
+                " max_price REAL, active INTEGER NOT NULL DEFAULT 1,"
+                " created_at TEXT NOT NULL DEFAULT (datetime('now')))")
+    con.execute("INSERT INTO wishes (query) VALUES ('monitor')")
+    con.commit(); con.close()
+    db.init(antigo)
+    con = sqlite3.connect(antigo)
+    colunas = [r[1] for r in con.execute("PRAGMA table_info(wishes)")]
+    assert "caught_up_at" in colunas
+    assert con.execute("SELECT COUNT(*) FROM wishes").fetchone()[0] == 1  # nada se perdeu

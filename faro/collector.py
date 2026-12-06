@@ -11,6 +11,7 @@ import datetime as dt
 import httpx
 from telethon import TelegramClient, events
 
+from . import db
 from .config import settings
 from .pipeline import process_message
 
@@ -87,3 +88,85 @@ async def backfill(client: TelegramClient, limit: int | None, dias: int | None =
         await asyncio.gather(*tasks)
     await http.aclose()
     print(f"Pronto: {total} ofertas salvas.")
+
+
+async def catch_up(client: TelegramClient, wish: dict, dias: int | None = None,
+                   http: httpx.AsyncClient | None = None) -> int:
+    """Varre o histórico dos grupos procurando o termo de um desejo.
+
+    É o contrário do backfill cego, e muito mais barato: a busca roda no
+    servidor do Telegram, então das 170 mil mensagens dos grupos só descem as
+    que citam o termo. "cadeira gamer" são 82 mensagens em 90 dias; varrer tudo
+    para achá-las levaria horas.
+
+    Não alerta: isto é histórico, e serve para o desejo nascer já sabendo o
+    menor preço já visto. O alerta é trabalho do `live`, daqui para a frente.
+
+    A busca do Telegram não aceita recorte de data junto, mas devolve do mais
+    novo para o mais antigo, então o corte é aqui: na primeira mensagem antiga
+    demais, para.
+    """
+    dias = dias if dias is not None else settings.catchup_days
+    corte = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=dias)
+    own = http is None
+    http = http or httpx.AsyncClient(follow_redirects=True, timeout=6)
+    achadas: list[tuple[str, object]] = []
+    try:
+        for ch in settings.channels:
+            entity = await client.get_entity(ch)
+            chat_id = _chat_key(await client.get_peer_id(entity))
+            async for msg in client.iter_messages(entity, search=wish["query"]):
+                if msg.date < corte:
+                    break
+                if msg.message:
+                    achadas.append((chat_id, msg))
+        # Do mais antigo para o mais novo: o veredito de cada oferta só pode
+        # enxergar o que veio antes dela.
+        achadas.reverse()
+        print(f"[desejo {wish['id']}] '{wish['query']}': {len(achadas)} mensagens em {dias} dias")
+        total = 0
+        for i, (chat_id, msg) in enumerate(achadas, 1):
+            try:
+                ids = await process_message(chat_id, msg.id, msg.date.isoformat(), msg.message,
+                                            alert=False, http=http)
+                total += len(ids)
+            except Exception as exc:
+                print(f"[erro] mensagem {msg.id}: {exc!r}")
+            if i % 100 == 0:
+                print(f"[desejo {wish['id']}] {i}/{len(achadas)}, {total} ofertas")
+    finally:
+        if own:
+            await http.aclose()
+    with db.session() as conn:
+        conn.execute("UPDATE wishes SET caught_up_at = datetime('now') WHERE id = ?", (wish["id"],))
+    print(f"[desejo {wish['id']}] pronto: {total} ofertas de '{wish['query']}'")
+    return total
+
+
+def pendentes() -> list[dict]:
+    """Desejos ativos que ainda não tiveram o histórico varrido."""
+    with db.session() as conn:
+        return db.rows(conn.execute(
+            "SELECT * FROM wishes WHERE active = 1 AND caught_up_at IS NULL"
+            " ORDER BY created_at").fetchall())
+
+
+async def watch_wishes(client: TelegramClient, intervalo: int = 20) -> None:
+    """Fica de olho em desejo novo e busca o histórico dele.
+
+    Fica no banco em vez de ser disparado pela API de propósito: se a máquina
+    reiniciar no meio da varredura, o desejo continua marcado como pendente e o
+    coletor retoma sozinho na próxima vez que subir.
+    """
+    http = httpx.AsyncClient(follow_redirects=True, timeout=6)
+    try:
+        while True:
+            for w in pendentes():
+                try:
+                    await catch_up(client, w, http=http)
+                except Exception as exc:
+                    print(f"[erro] histórico do desejo {w['id']}: {exc!r}")
+                    await asyncio.sleep(60)  # não insiste em loop apertado
+            await asyncio.sleep(intervalo)
+    finally:
+        await http.aclose()

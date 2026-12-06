@@ -72,6 +72,8 @@ class Settings:
     # Quanto abaixo do menor preço já visto uma oferta fora da lista de desejos
     # precisa estar para valer uma análise paga. 0.15 = 15% abaixo.
     analyze_drop: float = float(os.getenv("FARO_ANALYZE_DROP", "0.15"))
+    # Quantos dias do histórico varrer quando um desejo novo aparece.
+    catchup_days: int = int(os.getenv("FARO_CATCHUP_DAYS", "90"))
 
     @property
     def llm_enabled(self) -> bool:
