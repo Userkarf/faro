@@ -1,4 +1,7 @@
 .env
+# Qualquer variante (.env.local, .env.bak de um backup na pressa): só o exemplo sobe.
+.env.*
+!.env.example
 data/
 __pycache__/
 *.pyc
